@@ -1,0 +1,57 @@
+name: CWNU Notice Discord Webhook
+
+on:
+  schedule:
+    # 매시 정각 실행 (UTC 기준; KST 기준 매시 정각과 동일)
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      seed_only:
+        description: "초기 공지 ID만 저장하고 전송은 건너뛰기"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: cwnu-alarm-crawl
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  crawl-and-notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run notice crawler
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          MAX_AI_CALLS_PER_RUN: ${{ vars.MAX_AI_CALLS_PER_RUN || '10' }}
+          AI_REQUEST_DELAY_SEC: ${{ vars.AI_REQUEST_DELAY_SEC || '4.0' }}
+          SEED_ONLY: ${{ github.event.inputs.seed_only || 'false' }}
+        run: python -m src.main
+
+      - name: Commit updated notice state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/sent_notices.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update sent_notices state"
+            git push
+          fi
